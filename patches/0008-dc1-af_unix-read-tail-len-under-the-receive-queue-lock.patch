@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kookalaji <347903956+kookalaji@users.noreply.github.com>
+Date: Mon, 26 Oct 2026 05:30:00 +0000
+Subject: [PATCH] dc1: af_unix: read tail->len under the receive queue lock
+
+unix_stream_data_wait() peeks the receive queue's tail and reads tail->len
+holding only unix_state_lock(). A concurrent reader can unlink and free that
+SKB (it holds only iolock and the queue lock), so tail->len is a
+use-after-free: CVE-2026-64109.
+
+Upstream fixed it by dropping the length check (be309f8eae8b, "af_unix: Fix
+UAF read of tail->len in unix_stream_data_wait()"), which it notes is not
+suitable before 6.5: on 5.10 unix_stream_sendpage() still appends to the
+tail SKB, so the length check is what wakes a reader for that data.
+
+Keep the check and read the tail and its length under
+sk->sk_receive_queue.lock instead. Every removal from this queue (skb_unlink,
+skb_dequeue, skb_queue_purge, the GC under the lock) takes that lock, so the
+SKB can't be freed while it's held, and sendpage grows tail->len under the
+same lock. Lock order is unix_state_lock then the queue lock, as in
+unix_stream_sendpage() and unix_stream_sendmsg().
+
+Fixes: 2b514574f7e8 ("net: af_unix: implement splice for stream af_unix sockets")
+---
+diff --git a/net/unix/af_unix.c b/net/unix/af_unix.c
+index e2ef754f4e9b..f9ec07274955 100644
+--- a/net/unix/af_unix.c
++++ b/net/unix/af_unix.c
+@@ -2244,6 +2244,7 @@ static long unix_stream_data_wait(struct sock *sk, long timeo,
+ 				  bool freezable)
+ {
+ 	struct sk_buff *tail;
++	unsigned int tail_len;
+ 	DEFINE_WAIT(wait);
+ 
+ 	unix_state_lock(sk);
+@@ -2251,9 +2252,15 @@ static long unix_stream_data_wait(struct sock *sk, long timeo,
+ 	for (;;) {
+ 		prepare_to_wait(sk_sleep(sk), &wait, TASK_INTERRUPTIBLE);
+ 
++		/* Readers unlink SKBs under the queue lock and free them after,
++		 * so tail can only be dereferenced while that lock is held.
++		 */
++		spin_lock(&sk->sk_receive_queue.lock);
+ 		tail = skb_peek_tail(&sk->sk_receive_queue);
++		tail_len = tail ? tail->len : 0;
++		spin_unlock(&sk->sk_receive_queue.lock);
+ 		if (tail != last ||
+-		    (tail && tail->len != last_len) ||
++		    (tail && tail_len != last_len) ||
+ 		    sk->sk_err ||
+ 		    (sk->sk_shutdown & RCV_SHUTDOWN) ||
+ 		    signal_pending(current) ||
+-- 
+2.43.0

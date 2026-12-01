@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kookalaji <347903956+kookalaji@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 14:58:29 +0000
+Subject: [PATCH] usbnet: drop RX completions longer than the buffer instead of
+ panicking
+
+rx_complete() calls skb_put(skb, urb->actual_length) before it looks at
+the URB status. A host controller that reports more data than the buffer
+it was given turns that into a kernel panic (skb_over_panic).
+
+Seen on a Daylight DC-1 (MediaTek MT6789, vendor musb_hdrc in host mode,
+a USB ethernet adapter as eth0): suspend unlinked an in-flight RX URB and
+musb_giveback() completed it with actual_length 449904576. Trace:
+usbnet_suspend -> unlink_urbs -> musb_urb_dequeue -> musb_giveback ->
+rx_complete -> skb_put -> skb_panic.
+
+Route an oversized completion into the existing -EOVERFLOW path (counted
+as rx_over_errors, skb cleaned up), as suggested on linux-usb in 2005 for
+the same class of controller bug.
+
+Change-Id: I3b23f0ccd50e2bed39acb2c154555ea92d0a2cce
+---
+ drivers/net/usb/usbnet.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/usb/usbnet.c b/drivers/net/usb/usbnet.c
+index 4b34544d8..a31285116 100644
+--- a/drivers/net/usb/usbnet.c
++++ b/drivers/net/usb/usbnet.c
+@@ -587,7 +587,20 @@ static void rx_complete (struct urb *urb)
+ 	int			urb_status = urb->status;
+ 	enum skb_state		state;
+ 
+-	skb_put (skb, urb->actual_length);
++	/* A host controller must never report more data than the buffer it
++	 * was given, but some do: MediaTek's musb, unlinking an in-flight RX
++	 * URB while suspending, has handed back a garbage actual_length here
++	 * and skb_put() then panics the kernel (skb_over_panic). Treat it as
++	 * the overflow it is and drop the packet instead.
++	 */
++	if (unlikely(urb->actual_length > (unsigned int)skb_tailroom(skb))) {
++		netdev_warn_once(dev->net,
++				 "rx: actual_length %u exceeds buffer (%d), dropped\n",
++				 urb->actual_length, skb_tailroom(skb));
++		urb_status = -EOVERFLOW;
++	} else {
++		skb_put(skb, urb->actual_length);
++	}
+ 	state = rx_done;
+ 	entry->urb = NULL;
+ 
+-- 
+2.47.3
+

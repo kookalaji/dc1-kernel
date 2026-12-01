@@ -1,0 +1,16 @@
+# Kernel source for boot-dc1-5.10.275-android12-9-gd83803e7b620.img (v1). Every project of the build checkout, as
+# <path> <commit> <project name on https://android.googlesource.com/>. Manifest: kernel/manifest, branch
+# common-android12-5.10-lts (manifest commit f35a23f32bd0f831b07036b5d5e9ac11e715868e).
+# common is Google's android12-5.10-lts at its 5.10.275 merge; patches/0001…0052 (44 files) apply on top of it.
+# Rebuild at exactly these revisions: DC1_KERNEL_PINS=/src/manifests/v1-5.10.275-android12-9-gd83803e7b620.txt build/dc1-kernel.sh build
+common 3c6d522107842af344ed0e36a82774a709129955 kernel/common
+build dbfab7e0de2e04316b526ef938b1140d7a5fd40d kernel/build
+kernel/configs c10b7ea022edc356d37c092d7ca46bcb860f8a90 kernel/configs
+hikey-modules 2e97927f068cd9d92a4b8039ef64c4467ca8985b kernel/hikey-modules
+common-modules/virtual-device a89e3169b6f22716d9b9c80fd1e0034bfd3fd492 kernel/common-modules/virtual-device
+prebuilts/gas/linux-x86 b2a189331333e014bfef4c0425b3ef4b74accdd0 platform/prebuilts/gas/linux-x86
+prebuilts-master/clang/host/linux-x86 6e3223f76384455acde43affde3df0ea9df66c0d platform/prebuilts/clang/host/linux-x86
+prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8 4e6f66acf138d40d9a80be24b275abb9c6eed729 platform/prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8
+prebuilts/build-tools cfedc16ec3deb680fca6fe2aff44a1837a97b50d platform/prebuilts/build-tools
+prebuilts/kernel-build-tools ca5b087f88c0302ff66f59a6f26be663e92baf15 kernel/prebuilts/build-tools
+tools/mkbootimg 34bc8bfb493401f7aadbd3b434f9fbfa521e9301 platform/system/tools/mkbootimg

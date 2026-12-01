@@ -1,0 +1,66 @@
+From e19c5ed9f1922a6854073f8651a63fa7be26e9e9 Mon Sep 17 00:00:00 2001
+From: Lang Xu <xulang@uniontech.com>
+Date: Thu, 2 Apr 2026 15:42:35 +0800
+Subject: [PATCH] BACKPORT: bpf: Fix OOB in pcpu_init_value
+
+[ Upstream commit 576afddfee8d1108ee299bf10f581593540d1a36 ]
+
+An out-of-bounds read occurs when copying element from a
+BPF_MAP_TYPE_CGROUP_STORAGE map to another pcpu map with the
+same value_size that is not rounded up to 8 bytes.
+
+The issue happens when:
+1. A CGROUP_STORAGE map is created with value_size not aligned to
+   8 bytes (e.g., 4 bytes)
+2. A pcpu map is created with the same value_size (e.g., 4 bytes)
+3. Update element in 2 with data in 1
+
+pcpu_init_value assumes that all sources are rounded up to 8 bytes,
+and invokes copy_map_value_long to make a data copy, However, the
+assumption doesn't stand since there are some cases where the source
+may not be rounded up to 8 bytes, e.g., CGROUP_STORAGE, skb->data.
+the verifier verifies exactly the size that the source claims, not
+the size rounded up to 8 bytes by kernel, an OOB happens when the
+source has only 4 bytes while the copy size(4) is rounded up to 8.
+
+Fixes: d3bec0138bfb ("bpf: Zero-fill re-used per-cpu map element")
+Reported-by: Kaiyan Mei <kaiyanm@hust.edu.cn>
+Closes: https://lore.kernel.org/all/14e6c70c.6c121.19c0399d948.Coremail.kaiyanm@hust.edu.cn/
+Link: https://lore.kernel.org/r/420FEEDDC768A4BE+20260402074236.2187154-1-xulang@uniontech.com
+Signed-off-by: Lang Xu <xulang@uniontech.com>
+Signed-off-by: Alexei Starovoitov <ast@kernel.org>
+Signed-off-by: Sasha Levin <sashal@kernel.org>
+
+[ dc1: 5.10 port (CVE-2026-53076). 5.10 has no copy_map_value_long(): it
+  bpf_long_memcpy()s the rounded-up size. Copy value_size bytes instead, and
+  zero the element first so the padding (copied out by lookups at the
+  rounded-up size) holds no stale data. ]
+---
+diff --git a/kernel/bpf/hashtab.c b/kernel/bpf/hashtab.c
+index fdcbb7f6b1d5..601000e5cb81 100644
+--- a/kernel/bpf/hashtab.c
++++ b/kernel/bpf/hashtab.c
+@@ -843,11 +843,17 @@ static void pcpu_init_value(struct bpf_htab *htab, void __percpu *pptr,
+ 		int cpu;
+ 
+ 		for_each_possible_cpu(cpu) {
+-			if (cpu == current_cpu)
+-				bpf_long_memcpy(per_cpu_ptr(pptr, cpu), value,
+-						size);
+-			else
++			if (cpu == current_cpu) {
++				/* The source isn't always rounded up to 8 bytes
++				 * (e.g. CGROUP_STORAGE values): copy value_size
++				 * only, and zero the padding.
++				 */
+ 				memset(per_cpu_ptr(pptr, cpu), 0, size);
++				memcpy(per_cpu_ptr(pptr, cpu), value,
++				       htab->map.value_size);
++			} else {
++				memset(per_cpu_ptr(pptr, cpu), 0, size);
++			}
+ 		}
+ 	} else {
+ 		pcpu_copy_value(htab, pptr, value, onallcpus);
+-- 
+2.43.0
